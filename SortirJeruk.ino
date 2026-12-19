@@ -17,24 +17,32 @@ const char* DEVICE_ID = "esp32-s3-cam-01";
 const char* API_URL   = "https://sublime-magic-production-49bcc3a3.up.railway.app/api/v1/classifications";
 
 // ================= KONFIGURASI 2 SERVO (KIRI & KANAN) =================
-#define SERVO_KIRI_PIN    1   // Servo sisi kiri konveyor
-#define SERVO_KANAN_PIN   2   // Servo sisi kanan konveyor
+#define SERVO_KIRI_PIN    1
+#define SERVO_KANAN_PIN   2
 
-// Atur sudut sesuai arah pasang tanduk servo (0 - 180 derajat)
-// Catatan: Karena posisi kiri & kanan saling berlawanan, arah buka/geser dibuat cerminan.
-#define KIRI_TUTUP       90   // Posisi awal menutup jalur konveyor
-#define KANAN_TUTUP      90   // Posisi awal menutup jalur konveyor
+#define KIRI_TUTUP       90
+#define KANAN_TUTUP      90
 
-#define KIRI_BUKA         0   // Membuka jalur konveyor ke sisi kiri (untuk buah matang)
-#define KANAN_BUKA      180   // Membuka jalur konveyor ke sisi kanan (berlawanan dengan kiri)
+#define KIRI_BUKA         0
+#define KANAN_BUKA      180
 
-#define KIRI_GESER      150   // Servo kiri menyapu/menggeser buah ke kiri (mentah)
-#define KANAN_GESER      30   // Servo kanan menyapu/menggeser buah ke kanan (busuk)
+#define KIRI_GESER      175
+#define KANAN_GESER      5
 
-#define DURASI_SORTIR  1000   // Lama tahan posisi sortir (ms) sebelum kembali menutup
+#define DURASI_SORTIR  1250   // Lama menahan posisi (ms) sebelum kembali menutup
+
+// >>> ATUR KECEPATAN PUTAR SERVO DI SINI <<<
+// Makin BESAR angkanya = makin LAMBAT putarannya (ms per 1 derajat).
+// Contoh: 0 = super cepat (maksimal), 5 = cepat halus, 15 = sedang, 30 = lambat.
+#define JEDA_GERAK_MS    10
+   
 
 Servo servoKiri;
 Servo servoKanan;
+
+// Menyimpan posisi derajat terakhir kedua servo
+int posKiri  = KIRI_TUTUP;
+int posKanan = KANAN_TUTUP;
 
 // Pinout standar ESP32-S3-CAM (Freenove / Goouuu / ESP32S3_EYE)
 #define PWDN_GPIO_NUM  -1
@@ -125,9 +133,31 @@ void startHttpServer() {
 }
 
 // ================= KONTROL 2 SERVO =================
+// Menggerakkan kedua servo bertahap 1 derajat demi 1 derajat
+void gerakkanServoHalus(int targetKiri, int targetKanan) {
+  if (JEDA_GERAK_MS <= 0) {
+    posKiri  = targetKiri;
+    posKanan = targetKanan;
+    servoKiri.write(posKiri);
+    servoKanan.write(posKanan);
+    return;
+  }
+
+  while (posKiri != targetKiri || posKanan != targetKanan) {
+    if (posKiri < targetKiri)        posKiri++;
+    else if (posKiri > targetKiri)   posKiri--;
+
+    if (posKanan < targetKanan)      posKanan++;
+    else if (posKanan > targetKanan) posKanan--;
+
+    servoKiri.write(posKiri);
+    servoKanan.write(posKanan);
+    delay(JEDA_GERAK_MS);
+  }
+}
+
 void posisiTutup() {
-  servoKiri.write(KIRI_TUTUP);
-  servoKanan.write(KANAN_TUTUP);
+  gerakkanServoHalus(KIRI_TUTUP, KANAN_TUTUP);
 }
 
 void initServos() {
@@ -140,34 +170,28 @@ void initServos() {
   servoKiri.attach(SERVO_KIRI_PIN, 500, 2400);
   servoKanan.attach(SERVO_KANAN_PIN, 500, 2400);
 
-  // Posisi awal: kedua servo menutup jalur konveyor
-  posisiTutup();
+  // Set posisi awal langsung menutup saat alat pertama menyala
+  posKiri  = KIRI_TUTUP;
+  posKanan = KANAN_TUTUP;
+  servoKiri.write(posKiri);
+  servoKanan.write(posKanan);
   delay(400);
 }
 
 void sortirJeruk(const String& label) {
   if (label == "ripe_orange") {
-    // Buah MATANG: kedua servo membuka jalur konveyor (buah lewat lurus)
-    Serial.printf("[SERVO] MATANG -> Buka jalur konveyor (Kiri: %d, Kanan: %d)\n",
-                  KIRI_BUKA, KANAN_BUKA);
-    servoKiri.write(KIRI_BUKA);
-    servoKanan.write(KANAN_BUKA);
+    Serial.printf("[SERVO] MATANG -> Buka jalur (Kiri: %d, Kanan: %d)\n", KIRI_BUKA, KANAN_BUKA);
+    gerakkanServoHalus(KIRI_BUKA, KANAN_BUKA);
     delay(DURASI_SORTIR);
 
   } else if (label == "unripe_orange") {
-    // Buah MENTAH: servo kiri menggeser buah ke kiri, servo kanan tetap menutup
-    Serial.printf("[SERVO] MENTAH -> Geser ke kiri oleh servo kiri (Kiri: %d, Kanan: %d)\n",
-                  KIRI_GESER, KANAN_TUTUP);
-    servoKanan.write(KANAN_TUTUP);
-    servoKiri.write(KIRI_GESER);
+    Serial.printf("[SERVO] MENTAH -> Geser kiri (Kiri: %d, Kanan: %d)\n", KIRI_GESER, KANAN_TUTUP);
+    gerakkanServoHalus(KIRI_GESER, KANAN_TUTUP);
     delay(DURASI_SORTIR);
 
   } else if (label == "rotten_orange") {
-    // Buah BUSUK: servo kanan menggeser buah ke kanan, servo kiri tetap menutup
-    Serial.printf("[SERVO] BUSUK -> Geser ke kanan oleh servo kanan (Kiri: %d, Kanan: %d)\n",
-                  KIRI_TUTUP, KANAN_GESER);
-    servoKiri.write(KIRI_TUTUP);
-    servoKanan.write(KANAN_GESER);
+    Serial.printf("[SERVO] BUSUK -> Geser kanan (Kiri: %d, Kanan: %d)\n", KIRI_TUTUP, KANAN_GESER);
+    gerakkanServoHalus(KIRI_TUTUP, KANAN_GESER);
     delay(DURASI_SORTIR);
 
   } else {
@@ -175,10 +199,9 @@ void sortirJeruk(const String& label) {
     return;
   }
 
-  // Kembali ke posisi awal (menutup jalur konveyor)
-  Serial.println("[SERVO] Kembali ke posisi awal (tutup jalur konveyor).");
+  Serial.println("[SERVO] Kembali menutup jalur konveyor.");
   posisiTutup();
-  delay(400);
+  delay(300);
 }
 
 // ================= KAMERA & KLASIFIKASI =================
